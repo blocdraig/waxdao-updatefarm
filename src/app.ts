@@ -92,45 +92,79 @@ const updateFarms = async () => {
   const farmChecks = await Promise.all(
     farms.map(async (farm) => {
       if (farm.cpu_payer.toString() !== WAXDAOFARMER) {
-        return { farm, valid: false };
+        return { farm, valid: false, reason: 'CPU payer is not WAXDAOFARMER' };
       }
       if (['waxapes', 'waxdaopoints'].includes(farm.farmname.toString())) {
-        return { farm, valid: false };
+        return { farm, valid: false, reason: 'Farm name is not valid' };
       }
       if (parseFloat(farm.poolsize.quantity) <= 0) {
-        return { farm, valid: false };
+        return { farm, valid: false, reason: '' };
       }
       if (farm.enddate.toNumber() < Date.now() / 1000) {
-        return { farm, valid: false };
+        return { farm, valid: false, reason: 'End date is in the past' };
       }
       if (farm.totalstaked.value <= new BN(0)) {
-        return { farm, valid: false };
+        return { farm, valid: false, reason: 'Total staked is not valid' };
       }
       if (farm.lastupdate.toNumber() > Date.now() / 1000 - 86400) {
-        return { farm, valid: false };
+        return { farm, valid: false, reason: '' };
       }
       if (
-        new BN(farm.poolsize.quantity).lt(
-          new BN(farm.hourlyreward.quantity).mul(farm.totalstaked.value)
+        new BN(farm.poolsize.units.toString()).lt(
+          new BN(farm.hourlyreward.units.toString())
         )
       ) {
-        return { farm, valid: false };
+        return {
+          farm,
+          valid: false,
+          reason: `Pool size is less than hourly reward, pool size: ${farm.poolsize.quantity}, hourly reward: ${farm.hourlyreward.quantity}`,
+        };
       }
-      if (farm.collection.toString() !== '') {
-        if (!(await checkCollection(farm.collection.toString()))) {
-          return { farm, valid: false };
-        }
+      if (
+        farm.reward_type.toString() === 'static' &&
+        new BN(farm.poolsize.units.toString()).lt(
+          new BN(farm.hourlyreward.units.toString()).mul(farm.totalstaked.value)
+        )
+      ) {
+        return {
+          farm,
+          valid: false,
+          reason: `Pool size is not enough, pool size: ${farm.poolsize.quantity}, hourly reward: ${farm.hourlyreward.quantity}, total staked: ${farm.totalstaked.value}`,
+        };
       }
-      if (farm.collections.length > 0) {
+      // if (farm.collection.toString() !== '') {
+      //   if (!(await checkCollection(farm.collection.toString()))) {
+      //     return { farm, valid: false, reason: 'Collection is not valid' };
+      //   }
+      // }
+      if (farm.farmtype.toString() === 'nc.v2' && farm.collections.length > 0) {
         for (const collection of farm.collections) {
-          if (!(await checkCollection(collection.collection_name.toString()))) {
-            return { farm, valid: false };
+          if (
+            collection.is_authorized.toNumber() === 1 &&
+            !(await checkCollection(collection.collection_name.toString()))
+          ) {
+            return { farm, valid: false, reason: 'Collections are not valid' };
           }
         }
       }
-      return { farm, valid: true };
+      return { farm, valid: true, reason: '' };
     })
   );
+
+  const invalidFarms = farmChecks.filter((result) => !result.valid);
+  console.log(logtime() + 'Invalid farms: ' + invalidFarms.length);
+  // console.debug('********************');
+  // console.debug(
+  //   logtime() +
+  //     invalidFarms
+  //       .filter((result) => result.reason !== '')
+  //       .map(
+  //         (result) =>
+  //           `Farm: ${result.farm.farmname.toString()} - ${result.reason}`
+  //       )
+  //       .join('\n')
+  // );
+  // console.debug('********************');
 
   const farmsMeetCriteria = farmChecks
     .filter((result) => result.valid)
@@ -148,7 +182,7 @@ const updateFarms = async () => {
 
   const farmsToUpdate = farmsMeetCriteria.slice(0, env.BATCH_SIZE);
 
-  console.log(logtime() + 'Farms to update: ' + farmsToUpdate.length);
+  console.log(logtime() + 'Farms updating: ' + farmsToUpdate.length);
 
   const farmscopy: WaxdaoFarmerTypes.farmscopy[] = await waxdaofarmer
     .table('farmscopy')
